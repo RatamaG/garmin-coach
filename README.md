@@ -167,7 +167,7 @@ binary in macOS **System Settings → Network → Firewall**.
 | `GARMIN_PERSONAL_API_KEY` | yes | — | The key created in Garmin Connect. **Secret.** Never committed. |
 | `GARMIN_PERSONAL_API_BASE_URL` | no | `https://personal.connectapi.garmin.com` | Regional API root. Garmin's China host is `https://personal.connectapi.garmin.cn`. |
 | `GARMIN_TOKEN_FILE` | no | `.garmin-token.json` | Where the 24-hour bearer token is cached. Created with mode `0600`; gitignored. |
-| `PORT` | no | `8080` | HTTP port. |
+| `PORT` | no | `8080` | HTTP port. `fly.toml` pins it to match `internal_port`. |
 | `TZ` | no | system zone | IANA zone used to decide which day "today" is, e.g. `Europe/Amsterdam`. Important when deployed on a UTC server. |
 
 `GARMIN_EMAIL` and `GARMIN_PASSWORD` are **not used**. Please do not put them in
@@ -194,8 +194,10 @@ For a cache outside the repo:
 export GARMIN_TOKEN_FILE="$HOME/.config/garmin-coach/token.json"
 ```
 
-On Fly.io, point it at a mounted volume if you want the token to survive
-machine restarts (deployment is a later task).
+On Fly.io the cache is deliberately **ephemeral**: `fly.toml` points
+`GARMIN_TOKEN_FILE` at `/tmp/garmin-token.json`, and no volume is mounted. If a
+restart loses it, the app simply exchanges the key for a new token on the next
+request. See [Token cache on Fly.io](#token-cache-on-flyio-deliberately-ephemeral).
 
 ---
 
@@ -253,6 +255,9 @@ internal/web/dashboard.html     the entire pixel dashboard (inline CSS + JS)
 internal/web/icon.go            runtime-generated PNG app icons
 internal/web/server_test.go     shell / error-state / asset tests
 scripts/smoke.sh                no-credentials end-to-end check
+Dockerfile                      multi-stage build (Go builder → distroless)
+.dockerignore                   keeps secrets, .git, and local caches out of the image
+fly.toml                        Fly.io app, health check, VM size, scaling
 ```
 
 No third-party Go dependencies. `go.mod` is intentionally tiny.
@@ -289,6 +294,138 @@ Or run the same checks end to end:
 
 ---
 
+## Deploy to Fly.io
+
+The repo includes everything needed: a multi-stage [`Dockerfile`](Dockerfile)
+(static Go binary on a distroless runtime), [`fly.toml`](fly.toml), and
+[`.dockerignore`](.dockerignore). **No secret is baked into any of them.**
+
+### Prerequisites
+
+- [flyctl](https://fly.io/docs/flyctl/install/) — on macOS: `brew install flyctl`
+- A Fly.io account with billing configured (`fly auth signup` if needed).
+- A Garmin Personal API key (see [above](#1-create-a-personal-api-key)).
+- No local Docker required: `fly deploy` builds the image on Fly's builders.
+
+### Steps
+
+1. **Log in**
+
+   ```sh
+   fly auth login
+   ```
+
+2. **Review `fly.toml` (optional but recommended)**
+
+   - `primary_region`: the Fly region closest to you
+     ([list](https://fly.io/docs/reference/regions/)).
+   - `TZ`: your IANA zone, so the dashboard's "today" is your local day.
+   - `app`: Fly app names are globally unique. If `garmin-coach` is already
+     taken, choose another name (for example `garmin-coach-<yourname>`).
+     `fly launch` will also offer to pick one.
+
+3. **Create the app** (does not deploy yet)
+
+   ```sh
+   fly launch --no-deploy
+   ```
+
+   `fly launch` detects the existing `fly.toml` and `Dockerfile`, creates the
+   app and a public IP, and asks before changing anything. It does not create a
+   database or any other resource.
+
+4. **Set the Garmin key as a secret** — never in `fly.toml` or the Dockerfile:
+
+   ```sh
+   fly secrets set GARMIN_PERSONAL_API_KEY='your-key-here'
+   ```
+
+   On a fresh app this stores the secret; on a running app it triggers a
+   rolling restart. You can also set it before the first `fly deploy`.
+
+5. **Deploy**
+
+   ```sh
+   fly deploy
+   ```
+
+6. **Open it on first deploy**
+
+   ```sh
+   fly open
+   ```
+
+   The first request may pause briefly while the stopped machine starts
+   (`auto_start_machines = true`). Confirm the key reached the machine:
+
+   ```sh
+   fly logs
+   curl -s https://<your-app>.fly.dev/healthz
+   # {"ok":true,"garminConfigured":true}
+   ```
+
+Useful follow-ups: `fly status`, `fly logs`, `fly secrets list` (shows names and
+digests, never values), `fly scale show`, and `fly apps destroy <app>`.
+
+### Token cache on Fly.io: deliberately ephemeral
+
+`fly.toml` sets `GARMIN_TOKEN_FILE=/tmp/garmin-token.json`. No volume is
+mounted, so the cached 24-hour bearer token disappears whenever the machine is
+replaced (a deploy, host maintenance) or its ephemeral filesystem is otherwise
+cleared. It may also be gone after the machine has been idle for a while. That
+is fine: a token is only ever valid for 24 hours anyway.
+
+This is intentional and safe:
+
+- The token is **only a cache**. It is not needed at startup, and the file
+  contains no health data.
+- On the next `/api/stats` request the app automatically exchanges the API key
+  for a fresh token — one extra POST to Garmin — and continues normally.
+- A Fly volume would add a per-machine resource plus deploy/scale complexity to
+  save that one request. Not worth it for a single-user dashboard.
+
+If you ever want persistence anyway, mount a volume and point
+`GARMIN_TOKEN_FILE` at it (for example `/data/garmin-token.json` with
+`[mounts] source = "garmin_data"` and `destination = "/data"`). The app creates
+the file with mode `0600` and writes it atomically.
+
+### This deployment has NO authentication
+
+The app has no login. Once `fly deploy` finishes and a public IP exists,
+**anyone with the URL can read your Garmin sleep, Body Battery, steps, resting
+heart rate, and HRV.** `robots.txt` only asks crawlers to stay out; app
+hostnames are guessable and show up in certificate-transparency logs, so it is
+not a security control. `/healthz` is intentionally unauthenticated for Fly's
+health check.
+
+Pick one:
+
+1. **Keep it private (recommended, no code changes).** Reach the machine
+   through `fly proxy 8080:8080` (opens <http://localhost:8080> on your laptop),
+   Fly's private 6PN network, or Tailscale. If `fly launch` allocated public
+   IPs, release them with `fly ips release <address>` (see `fly ips list`).
+2. **Put auth in front.** A basic-auth reverse proxy, Cloudflare Access,
+   Tailscale Serve/Funnel with auth, or `oauth2-proxy`. This keeps the app
+   unchanged and works well from a phone.
+3. **Accept the risk.** This is a read-only, low-value personal dashboard and
+   the API key itself is never exposed. Only do this if you are comfortable
+   with someone who guesses the hostname seeing your health metrics.
+
+No auth code is included on purpose: a password gate for one HTML page plus one
+JSON endpoint is easy, but an iOS home-screen web app re-authenticating is
+awkward, and a reverse proxy gives stronger options (SSO, IP allowlists) without
+touching the app.
+
+### Changing configuration later
+
+- **Rotate the key:** `fly secrets set GARMIN_PERSONAL_API_KEY='new-key'`
+  (rolling restart), then revoke the old key in Garmin Connect.
+- **Other env vars:** edit `[env]` in `fly.toml`, then `fly deploy`.
+- **Region or VM size:** edit `fly.toml`, then `fly deploy` (or use `fly scale`).
+- **Logs:** `fly logs`.
+
+---
+
 ## Security and privacy
 
 - **Secrets are environment-only.** The API key is read from
@@ -305,9 +442,10 @@ Or run the same checks end to end:
   dashboard is one self-contained HTML file.
 - **The app has no authentication.** It is designed for local personal use.
   **Do not expose it to the public internet as-is** — anyone who can reach it can
-  see your health data. Before a Fly.io deploy, put it behind auth (Fly private
-  networking/Tailscale, a password gate, or an identity-aware proxy). That is
-  deliberately out of scope for this first scaffold.
+  see your health data. The shipped `fly.toml` is ready to deploy but does not
+  add auth; read [This deployment has NO authentication](#this-deployment-has-no-authentication)
+  and choose private networking, a reverse proxy, or accept the risk
+  deliberately.
 
 If a key leaks, revoke it in Garmin Connect and create a new one. The old key and
 its tokens stop working immediately. Delete `.garmin-token.json` too.
@@ -333,8 +471,6 @@ its tokens stop working immediately. Delete `.garmin-token.json` too.
 ## Later tasks
 
 - AI-generated daily narrative (the `Stats` struct is the intended input).
-- Fly.io deployment, with `fly secrets`, a persistent volume for the token
-  cache, `TZ`, and authentication before the app is publicly reachable.
 
 ## License
 

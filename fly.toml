@@ -1,0 +1,62 @@
+# fly.toml — Fly.io configuration for garmin-coach.
+# Reference: https://fly.io/docs/reference/configuration/
+#
+# Secrets are NEVER stored in this file. Set the Garmin Personal API key with:
+#   fly secrets set GARMIN_PERSONAL_API_KEY=...
+# The app also boots without it (the dashboard shows setup instructions).
+
+app = "garmin-coach"
+# Change to the Fly region closest to you: https://fly.io/docs/reference/regions/
+primary_region = "ams"
+
+# The server handles SIGTERM with a 5s graceful shutdown; give it room.
+kill_timeout = "10s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  # Non-secret environment only. GARMIN_PERSONAL_API_KEY belongs in `fly secrets`.
+  PORT = "8080"
+
+  # The dashboard's "today" follows TZ; the machine itself runs in UTC.
+  # Set this to your IANA zone (e.g. "America/Bogota", "Europe/Amsterdam").
+  TZ = "Europe/Amsterdam"
+
+  # The bearer-token cache is deliberately ephemeral: the image's /tmp is lost
+  # whenever the machine is replaced (deploy, host maintenance) and may be
+  # cleared when it stops. That is fine — the app automatically exchanges the
+  # API key for a fresh 24h token on the next request, which is one cheap POST.
+  # No Fly volume is needed. See README "Deploy to Fly.io".
+  GARMIN_TOKEN_FILE = "/tmp/garmin-token.json"
+
+[http_service]
+  # Matches PORT above. Fly terminates TLS and forwards plain HTTP here.
+  internal_port = 8080
+  force_https = true
+
+  # Personal, low-traffic dashboard: stop the machine when idle and start it on
+  # the next request. First request after idling pays a short cold start.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 20
+    hard_limit = 25
+
+# /healthz returns 200 regardless of whether the Garmin key is configured, so
+# the machine stays healthy before the secret is set.
+[[http_service.checks]]
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "10s"
+  method = "GET"
+  path = "/healthz"
+
+# Smallest sensible VM for a single-user dashboard.
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

@@ -1,0 +1,43 @@
+# VCS and local configuration — never send these to the builder.
+.git
+.gitignore
+.env
+.env.*
+
+# Garmin secrets / session / token caches (local only).
+.garmin-token.json
+.garmin-token*.json
+.garmin-token-*.tmp
+.garmin-session.json
+garmin-token.json
+token.json
+*.token.json
+secrets/
+*.pem
+
+# Local build artifacts.
+server
+garmin-coach
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Local data and scratch files.
+data/
+tmp/
+*.local.json
+
+# Editor / OS noise.
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Documentation is not needed to build the binary. (No image assets exist;
+# the pixel icons are generated at runtime.)
+README.md
+LICENSE
+*.md
