@@ -9,7 +9,13 @@ import (
 	"time"
 
 	"github.com/rafaeltamara/garmin-coach/internal/garmin"
+	"github.com/rafaeltamara/garmin-coach/internal/recommend"
 )
+
+// statsHistoryDays is the personal-baseline window used by the recommendation.
+// Garmin's HRV status uses a 7-day average, and its resting-HR guidance points
+// at the 7-day average too, so the dashboard reads the previous week.
+const statsHistoryDays = 7
 
 //go:embed dashboard.html
 var dashboardHTML []byte
@@ -71,11 +77,12 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 }
 
 type statsResponse struct {
-	OK     bool          `json:"ok"`
-	Stats  *garmin.Stats `json:"stats,omitempty"`
-	Error  string        `json:"error,omitempty"`
-	Hint   string        `json:"hint,omitempty"`
-	Detail string        `json:"detail,omitempty"`
+	OK             bool                      `json:"ok"`
+	Stats          *garmin.Stats             `json:"stats,omitempty"`
+	Recommendation *recommend.Recommendation `json:"recommendation,omitempty"`
+	Error          string                    `json:"error,omitempty"`
+	Hint           string                    `json:"hint,omitempty"`
+	Detail         string                    `json:"detail,omitempty"`
 }
 
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
@@ -91,7 +98,21 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, payload)
 		return
 	}
-	writeJSON(w, http.StatusOK, statsResponse{OK: true, Stats: &stats})
+
+	// History is a bonus, not a requirement: if Garmin cannot return it, the
+	// recommendation falls back to today-only advice and the rest of the page
+	// still renders.
+	history, historyErr := s.client.RecentStats(ctx, day, statsHistoryDays)
+	if historyErr != nil && !errors.Is(historyErr, garmin.ErrNoData) {
+		stats.Warnings = append(stats.Warnings, "History: "+historyErr.Error())
+	}
+	rec := recommend.Recommend(stats, history)
+
+	writeJSON(w, http.StatusOK, statsResponse{
+		OK:             true,
+		Stats:          &stats,
+		Recommendation: &rec,
+	})
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {

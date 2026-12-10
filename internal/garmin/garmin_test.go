@@ -294,6 +294,36 @@ func TestTokenCacheIsReusedAndDoesNotContainKey(t *testing.T) {
 	}
 }
 
+func TestRecentStatsBuildsPerDayHistory(t *testing.T) {
+	fake := newFakeGarmin(t)
+	client := New(fake.config(t))
+
+	history, err := client.RecentStats(testContext(t), time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC), 7)
+	if err != nil {
+		t.Fatalf("RecentStats: %v", err)
+	}
+	if got := fake.exchanges.Load(); got != 1 {
+		t.Errorf("token exchanges = %d, want 1", got)
+	}
+	if len(history) != 7 {
+		t.Fatalf("history length = %d, want 7", len(history))
+	}
+	if history[0].Date != "2026-12-03" || history[6].Date != "2026-12-09" {
+		t.Errorf("history dates = %q … %q, want 2026-12-03 … 2026-12-09", history[0].Date, history[6].Date)
+	}
+	for _, day := range history {
+		if day.Date == testDate {
+			t.Errorf("history includes today (%s); it should contain prior days only", testDate)
+		}
+		if day.Sleep == nil || day.Sleep.Score == nil || *day.Sleep.Score != 82 {
+			t.Errorf("%s sleep = %+v, want score 82", day.Date, day.Sleep)
+		}
+		if day.HRV == nil || day.HRV.LastNightAvg != 48 {
+			t.Errorf("%s HRV = %+v, want 48", day.Date, day.HRV)
+		}
+	}
+}
+
 func TestStatsWithoutKey(t *testing.T) {
 	client := New(Config{})
 	_, err := client.Stats(context.Background(), time.Now())

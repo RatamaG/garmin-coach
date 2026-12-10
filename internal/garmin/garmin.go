@@ -44,6 +44,12 @@ const (
 	dateLayout         = "2006-01-02"
 	tokenRefreshWindow = time.Hour
 	maxResponseBytes   = 8 << 20
+
+	// recentStatsConcurrency bounds the per-day sleep and HRV requests made by
+	// RecentStats. The summary and Body Battery endpoints accept date ranges,
+	// but sleep and HRV are per-day, so a small worker pool keeps the number of
+	// simultaneous Garmin requests polite without making history fetch slowly.
+	recentStatsConcurrency = 5
 )
 
 var (
@@ -309,6 +315,144 @@ func (c *Client) Stats(ctx context.Context, day time.Time) (Stats, error) {
 	}
 
 	return stats, nil
+}
+
+// RecentStats returns up to `days` days of metrics ending immediately before
+// `end`, oldest first. It exists so callers can build personal baselines (for
+// example a 7-day average) without storing health data themselves.
+//
+// This is deliberately lighter than calling Stats once per day: the daily
+// summary and Body Battery endpoints accept a date range, so only sleep and HRV
+// need one request per day. Days with no data are omitted. Per-metric failures
+// are tolerated (the rest of the history is still returned), and the returned
+// error describes the first non-empty failure so the caller can surface a
+// warning without losing usable history.
+func (c *Client) RecentStats(ctx context.Context, end time.Time, days int) ([]Stats, error) {
+	if !c.Configured() {
+		return nil, ErrNoAPIKey
+	}
+	if days <= 0 {
+		return nil, nil
+	}
+
+	if _, err := c.bearerToken(ctx, false); err != nil {
+		return nil, err
+	}
+
+	loc := end.Location()
+	// Noon avoids any daylight-saving edge when stepping by calendar days.
+	endDay := time.Date(end.Year(), end.Month(), end.Day(), 12, 0, 0, 0, loc)
+	first := endDay.AddDate(0, 0, -days)
+	last := endDay.AddDate(0, 0, -1)
+	firstDate, lastDate := first.Format(dateLayout), last.Format(dateLayout)
+
+	var (
+		summaries  map[string]*dailySummary
+		batteries  map[string]*BodyBatteryStats
+		summaryErr error
+		batteryErr error
+	)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		summaries, summaryErr = c.dailySummariesRange(ctx, firstDate, lastDate)
+	}()
+	go func() {
+		defer wg.Done()
+		batteries, batteryErr = c.bodyBatteryReportsRange(ctx, firstDate, lastDate)
+	}()
+	wg.Wait()
+
+	dates := make([]string, days)
+	for i := range dates {
+		dates[i] = first.AddDate(0, 0, i).Format(dateLayout)
+	}
+
+	sleeps := make([]*SleepStats, days)
+	hrvs := make([]*HRVStats, days)
+	var (
+		mu       sync.Mutex
+		firstErr error
+		dayWG    sync.WaitGroup
+	)
+	sem := make(chan struct{}, recentStatsConcurrency)
+	for i, date := range dates {
+		dayWG.Add(1)
+		go func(i int, date string) {
+			defer dayWG.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			sleep, sleepErr := c.sleep(ctx, date)
+			hrv, hrvErr := c.hrv(ctx, date)
+
+			mu.Lock()
+			sleeps[i] = sleep
+			hrvs[i] = hrv
+			if firstErr == nil {
+				switch {
+				case sleepErr != nil && !errors.Is(sleepErr, ErrNoData):
+					firstErr = sleepErr
+				case hrvErr != nil && !errors.Is(hrvErr, ErrNoData):
+					firstErr = hrvErr
+				}
+			}
+			mu.Unlock()
+		}(i, date)
+	}
+	dayWG.Wait()
+
+	out := make([]Stats, 0, days)
+	for i, date := range dates {
+		stats := Stats{
+			Date:  date,
+			Sleep: sleeps[i],
+			HRV:   hrvs[i],
+		}
+		if parsed, err := time.ParseInLocation(dateLayout, date, loc); err == nil {
+			stats.DateLabel = parsed.Format("Mon 2 Jan")
+		}
+
+		if summary := summaries[date]; summary != nil {
+			if summary.Movement != nil && summary.Movement.Steps != nil {
+				steps := summary.Movement.Steps
+				if steps.Value != nil || steps.Goal != nil {
+					stats.Steps = &StepsStats{
+						Value:          valueOrZero(steps.Value),
+						Goal:           valueOrZero(steps.Goal),
+						DistanceMeters: floatOrZero(steps.DistanceInMeters),
+					}
+				}
+			}
+			if summary.HeartRate != nil && summary.HeartRate.RestingValue != nil && *summary.HeartRate.RestingValue > 0 {
+				stats.RestingHeartRate = &HeartRateStats{Value: *summary.HeartRate.RestingValue}
+			}
+			if battery := bodyBatteryFromSummary(summary.BodyBattery); battery != nil {
+				stats.BodyBattery = battery
+			}
+		}
+		if battery := batteries[date]; battery != nil {
+			stats.BodyBattery = battery
+		}
+
+		if stats.Sleep == nil && stats.HRV == nil && stats.Steps == nil &&
+			stats.RestingHeartRate == nil && stats.BodyBattery == nil {
+			continue
+		}
+		out = append(out, stats)
+	}
+
+	var err error
+	switch {
+	case summaryErr != nil && !errors.Is(summaryErr, ErrNoData):
+		err = summaryErr
+	case batteryErr != nil && !errors.Is(batteryErr, ErrNoData):
+		err = batteryErr
+	case firstErr != nil:
+		err = firstErr
+	}
+	return out, err
 }
 
 // ---- authentication -------------------------------------------------------
@@ -809,6 +953,33 @@ func (c *Client) dailySummary(ctx context.Context, date string) (*dailySummary, 
 	return pick, nil
 }
 
+// dailySummariesRange fetches several days in one request. The response uses
+// the same shape as the single-day endpoint.
+func (c *Client) dailySummariesRange(ctx context.Context, start, end string) (map[string]*dailySummary, error) {
+	body, err := c.get(ctx, "/usersummary-service/v2/dailysummaries", url.Values{
+		"startDate": {start},
+		"endDate":   {end},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var resp dailySummaryResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, errors.New("Garmin returned an unreadable daily summary")
+	}
+	if len(resp.Data) == 0 {
+		return nil, ErrNoData
+	}
+	out := make(map[string]*dailySummary, len(resp.Data))
+	for i := range resp.Data {
+		if resp.Data[i].CalendarDate == "" {
+			continue
+		}
+		out[resp.Data[i].CalendarDate] = &resp.Data[i]
+	}
+	return out, nil
+}
+
 func (c *Client) sleep(ctx context.Context, date string) (*SleepStats, error) {
 	body, err := c.get(ctx, "/sleep-service/sleep/dailySleep", url.Values{"date": {date}})
 	if err != nil {
@@ -918,6 +1089,40 @@ func (c *Client) dailyHeartRate(ctx context.Context, date string) (*HeartRateSta
 	return out, nil
 }
 
+// bodyBatteryReportsRange fetches several daily reports in one request and
+// keys them by date so RecentStats can assemble per-day Stats.
+func (c *Client) bodyBatteryReportsRange(ctx context.Context, start, end string) (map[string]*BodyBatteryStats, error) {
+	body, err := c.get(ctx, "/wellness-service/wellness/bodyBattery/reports/daily", url.Values{
+		"startDate": {start},
+		"endDate":   {end},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var reports []bodyBatteryReportDTO
+	if err := json.Unmarshal(body, &reports); err != nil {
+		return nil, errors.New("Garmin returned unreadable Body Battery data")
+	}
+	if len(reports) == 0 {
+		return nil, ErrNoData
+	}
+	out := make(map[string]*BodyBatteryStats, len(reports))
+	for i := range reports {
+		if reports[i].Date == "" {
+			continue
+		}
+		stats, err := bodyBatteryFromReport(&reports[i])
+		if err != nil {
+			continue
+		}
+		out[reports[i].Date] = stats
+	}
+	if len(out) == 0 {
+		return nil, ErrNoData
+	}
+	return out, nil
+}
+
 func (c *Client) bodyBatteryReport(ctx context.Context, date string) (*BodyBatteryStats, error) {
 	body, err := c.get(ctx, "/wellness-service/wellness/bodyBattery/reports/daily", url.Values{
 		"startDate": {date},
@@ -940,7 +1145,13 @@ func (c *Client) bodyBatteryReport(ctx context.Context, date string) (*BodyBatte
 			break
 		}
 	}
+	return bodyBatteryFromReport(pick)
+}
 
+// bodyBatteryFromReport converts one daily report. Garmin encodes the samples
+// as rows whose columns are described by bodyBatteryValueDescriptors, so the
+// level column must be located before reading the values.
+func bodyBatteryFromReport(pick *bodyBatteryReportDTO) (*BodyBatteryStats, error) {
 	out := &BodyBatteryStats{
 		Charged: pick.Charged,
 		Drained: pick.Drained,

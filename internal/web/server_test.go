@@ -43,6 +43,8 @@ func TestDashboardShellRenders(t *testing.T) {
 		"BODY BATTERY",
 		"RESTING HR",
 		"HRV",
+		"Coach says",
+		"rec-card",
 		"apple-mobile-web-app-capable",
 		"manifest.webmanifest",
 		"sleep-duration",
@@ -194,5 +196,11 @@ func TestStatsWithFakeGarmin(t *testing.T) {
 	}
 	if payload.Stats.RestingHeartRate == nil || payload.Stats.RestingHeartRate.Value != 51 {
 		t.Errorf("heart rate = %+v, want 51", payload.Stats.RestingHeartRate)
+	}
+	if payload.Recommendation == nil {
+		t.Fatal("recommendation is missing from /api/stats")
+	}
+	if payload.Recommendation.Headline == "" || payload.Recommendation.Body == "" || payload.Recommendation.Tier == "" {
+		t.Errorf("recommendation = %+v, want a full readout", payload.Recommendation)
 	}
 }

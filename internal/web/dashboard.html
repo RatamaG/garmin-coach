@@ -588,6 +588,73 @@
     vertical-align: 1px;
   }
 
+  /* ---------- recommendation ---------- */
+  .rec {
+    --rec-accent: var(--sage);
+    margin-top: 18px;
+    padding: 16px 16px 14px;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, .30), transparent 46%),
+      var(--cream);
+    box-shadow: 7px 7px 0 var(--shadow), inset 0 0 0 2px rgba(255, 255, 255, .32);
+  }
+  .rec::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 8px;
+    background: var(--rec-accent);
+    border-bottom: 2px solid var(--ink);
+  }
+  .rec[data-tier="rest"] { --rec-accent: var(--rose-2); }
+  .rec[data-tier="caution"] { --rec-accent: var(--gold); }
+  .rec[data-tier="good"] { --rec-accent: var(--sage); }
+  .rec[data-tier="great"] { --rec-accent: var(--lav-2); }
+
+  .rec-head { display: flex; align-items: flex-start; gap: 12px; margin-top: 2px; }
+  .rec-mark {
+    position: relative;
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    margin: 9px 10px 9px 7px;
+    background: var(--rec-accent);
+    box-shadow:
+      6px 0 0 var(--rec-accent), -6px 0 0 var(--rec-accent),
+      0 6px 0 var(--rec-accent), 0 -6px 0 var(--rec-accent),
+      12px 12px 0 rgba(43, 28, 43, .18), -12px 12px 0 rgba(43, 28, 43, .18);
+  }
+  .rec-kicker {
+    margin: 0 0 3px;
+    font-size: 8px;
+    letter-spacing: .18em;
+    color: var(--muted);
+    text-transform: uppercase;
+  }
+  .rec-headline {
+    margin: 0;
+    font-size: clamp(1.4rem, 7vw, 1.75rem);
+    line-height: 1.04;
+    letter-spacing: -.025em;
+    color: var(--ink);
+  }
+  .rec-body {
+    margin: 10px 0 0;
+    font-size: 10.5px;
+    line-height: 1.6;
+    color: var(--plum);
+  }
+  .rec-foot {
+    margin: 11px 0 0;
+    padding-top: 9px;
+    border-top: 2px dashed var(--cream-2);
+    font-size: 7.5px;
+    letter-spacing: .13em;
+    color: var(--muted);
+  }
+
   /* ---------- stat cards ---------- */
   .grid {
     display: grid;
@@ -953,6 +1020,18 @@
       </div>
     </section>
 
+    <section class="rec card" id="rec-card" data-tier="good" aria-live="polite" hidden>
+      <div class="rec-head">
+        <span class="rec-mark" aria-hidden="true"></span>
+        <div>
+          <p class="rec-kicker">Coach says</p>
+          <h2 class="rec-headline" id="rec-headline">Reading today’s data…</h2>
+        </div>
+      </div>
+      <p class="rec-body" id="rec-body">Checking sleep, energy, and your recent baseline.</p>
+      <p class="rec-foot" id="rec-foot">Today + recent baseline</p>
+    </section>
+
     <section class="notice card" id="error-panel" role="alert" hidden>
       <p class="notice-kicker">NO SIGNAL</p>
       <h2 id="error-title">Garmin couldn’t be reached.</h2>
@@ -1037,6 +1116,7 @@
   const scoreBadge = $("sleep-score-badge");
   const stageBar = $("stage-bar");
   const stageLegend = $("stage-legend");
+  const recCard = $("rec-card");
 
   const numberFormat = new Intl.NumberFormat("en-US");
   const dateFormat = new Intl.DateTimeFormat("en-GB", {
@@ -1075,6 +1155,29 @@
     if (sleep.score >= 80) return "rested";
     if (sleep.score < 60) return "tired";
     return "ok";
+  }
+
+  function moodForRecommendation(recommendation, sleep) {
+    if (!recommendation) return moodFor(sleep);
+    if (recommendation.tier === "rest") return "tired";
+    if (recommendation.tier === "great") return "rested";
+    return "ok";
+  }
+
+  function renderRecommendation(recommendation) {
+    if (!recommendation || !recommendation.headline || !recommendation.body) {
+      recCard.hidden = true;
+      return;
+    }
+
+    const tiers = ["rest", "caution", "good", "great"];
+    recCard.dataset.tier = tiers.includes(recommendation.tier) ? recommendation.tier : "caution";
+    setText("rec-headline", recommendation.headline);
+    setText("rec-body", recommendation.body);
+    setText("rec-foot", recommendation.hasBaseline
+      ? "Today + your recent baseline"
+      : "Today only · baseline still building");
+    recCard.hidden = false;
   }
 
   function coachLine(sleep) {
@@ -1265,12 +1368,13 @@
     }
     $("battery-meter").style.width = "0%";
     $("steps-meter").style.width = "0%";
+    recCard.hidden = true;
     renderWarnings([]);
   }
 
-  function render(stats) {
+  function render(stats, recommendation) {
     body.dataset.state = "ready";
-    body.dataset.mood = moodFor(stats.sleep);
+    body.dataset.mood = moodForRecommendation(recommendation, stats.sleep);
 
     const label = stats.dateLabel
       ? stats.dateLabel
@@ -1279,6 +1383,7 @@
         : dateFormat.format(new Date());
     setText("day", label.toUpperCase());
 
+    renderRecommendation(recommendation);
     renderSleep(stats.sleep);
     renderBattery(stats.bodyBattery);
     renderSteps(stats.steps);
@@ -1337,7 +1442,7 @@
         throw error;
       }
 
-      render(data.stats);
+      render(data.stats, data.recommendation);
     } catch (error) {
       if (error instanceof TypeError) {
         showError(Object.assign(new Error("Couldn’t reach the Rest Coach server."), {

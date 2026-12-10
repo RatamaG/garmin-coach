@@ -1,7 +1,8 @@
 # Rest Coach
 
 A tiny, mobile-first, pixel-art dashboard for **your own** Garmin Connect data:
-last night's sleep, Body Battery, steps, resting heart rate, and HRV.
+last night's sleep, Body Battery, steps, resting heart rate, HRV, and a short
+daily recommendation based on those signals.
 
 It is a single Go binary serving one HTML page, with no database, no build step,
 no npm, and no external image assets. Open it from Safari on an iPhone and use
@@ -83,6 +84,12 @@ risk.
 
 ## What it shows
 
+- **A daily recommendation** — a short, friendly readout in the dashboard
+  ("Rest day", "Take it easy", "Good to train", or "Great day to push"),
+  explaining which numbers led there. It uses Garmin's published sleep-score
+  and Body Battery bands, plus HRV and resting heart rate compared with your
+  own recent 7-day history. With no history yet it says so and falls back to
+  today's values only.
 - **Last night's sleep** — duration, Garmin sleep score, deep/light/REM/awake
   breakdown, bedtime → wake time, average sleep stress.
 - **Body Battery** — latest value, daily max/min, charged/drained.
@@ -231,12 +238,18 @@ failed page. A 401 triggers one token re-exchange and one retry. The token
 exchange and data requests never follow redirects, so the key/token cannot be
 forwarded to another host.
 
+For the recommendation’s personal baseline, the app also reads the previous 7
+days: daily summaries and Body Battery use one date-range request each, while
+sleep and HRV need one request per day. Those history requests are best-effort;
+if Garmin cannot return them, the recommendation simply falls back to today’s
+values and says so.
+
 ### HTTP routes
 
 | Route | Purpose |
 | --- | --- |
 | `GET /` | The dashboard shell |
-| `GET /api/stats` | Fresh JSON for today; `503` when the key is missing, `502`/`504` for upstream problems |
+| `GET /api/stats` | Fresh JSON for today plus a `recommendation` object; `503` when the key is missing, `502`/`504` for upstream problems |
 | `GET /healthz` | `{"ok":true,"garminConfigured":true|false}` |
 | `GET /manifest.webmanifest` | PWA manifest |
 | `GET /icon-192.png`, `/icon-512.png`, `/apple-touch-icon.png`, `/favicon.png` | Generated pixel-moon PNGs (no binary assets in the repo) |
@@ -250,6 +263,8 @@ forwarded to another host.
 cmd/server/main.go              entry point, env config, graceful shutdown
 internal/garmin/garmin.go       official Personal API client + token cache
 internal/garmin/garmin_test.go  fake-Garmin tests (no real credentials needed)
+internal/recommend/recommend.go       recommendation rules + cited bands
+internal/recommend/recommend_test.go  recommendation unit tests
 internal/web/server.go          routes, JSON API, security headers
 internal/web/dashboard.html     the entire pixel dashboard (inline CSS + JS)
 internal/web/icon.go            runtime-generated PNG app icons
@@ -455,7 +470,9 @@ its tokens stop working immediately. Delete `.garmin-token.json` too.
 ## Limitations / notes
 
 - **One user, one account.** No multi-user support.
-- **No database.** No history, trends, or caching beyond the token.
+- **No database.** The recommendation fetches the previous 7 days on demand to
+  build a personal baseline; nothing is persisted. If that history is
+  unavailable, the card explains that it is reading today only.
 - **Data availability depends on Garmin and your device.** Sleep/HRV/Body
   Battery are only present if your watch records them and has synced.
 - **"Today" follows `TZ`.** If the server runs in UTC and you are not, set `TZ`
