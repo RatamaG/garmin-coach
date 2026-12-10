@@ -1,0 +1,39 @@
+# ---- secrets: never commit these ----
+.env
+.env.*
+!.env.example
+.garmin-token.json
+.garmin-session.json
+.garmin-token*.json
+.garmin-token-*.tmp
+garmin-token.json
+token.json
+*.token.json
+secrets/
+*.pem
+
+# ---- local data / scratch ----
+data/
+tmp/
+*.local.json
+
+# ---- Go build artifacts ----
+/bin/
+/dist/
+/server
+/garmin-coach
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+debug
+
+# ---- editors / OS ----
+.DS_Store
+.idea/
+.vscode/
+*.swp
