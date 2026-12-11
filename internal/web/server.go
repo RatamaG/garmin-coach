@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/rafaeltamara/garmin-coach/internal/garmin"
@@ -16,6 +17,12 @@ import (
 // Garmin's HRV status uses a 7-day average, and its resting-HR guidance points
 // at the 7-day average too, so the dashboard reads the previous week.
 const statsHistoryDays = 7
+
+// activityHistoryDays is the workout-comparison window. Four weeks usually
+// contains a few sessions of the same activity type without turning the
+// dashboard into a long-term training log; when it does not, the recommendation
+// says there is no baseline for that type yet.
+const activityHistoryDays = 28
 
 //go:embed dashboard.html
 var dashboardHTML []byte
@@ -99,14 +106,35 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// History is a bonus, not a requirement: if Garmin cannot return it, the
-	// recommendation falls back to today-only advice and the rest of the page
-	// still renders.
-	history, historyErr := s.client.RecentStats(ctx, day, statsHistoryDays)
+	// History and recent activities are bonuses, not requirements: if Garmin
+	// cannot return them, the recommendation falls back to what it has and the
+	// rest of the page still renders.
+	var (
+		history     []garmin.Stats
+		historyErr  error
+		activities  []garmin.Activity
+		activityErr error
+	)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		history, historyErr = s.client.RecentStats(ctx, day, statsHistoryDays)
+	}()
+	go func() {
+		defer wg.Done()
+		activityStart := day.AddDate(0, 0, -(activityHistoryDays - 1))
+		activities, activityErr = s.client.RecentActivities(ctx, activityStart, day)
+	}()
+	wg.Wait()
+
 	if historyErr != nil && !errors.Is(historyErr, garmin.ErrNoData) {
 		stats.Warnings = append(stats.Warnings, "History: "+historyErr.Error())
 	}
-	rec := recommend.Recommend(stats, history)
+	if activityErr != nil && !errors.Is(activityErr, garmin.ErrNoData) {
+		stats.Warnings = append(stats.Warnings, "Activities: "+activityErr.Error())
+	}
+	rec := recommend.Recommend(stats, history, activities)
 
 	writeJSON(w, http.StatusOK, statsResponse{
 		OK:             true,

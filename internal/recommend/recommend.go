@@ -33,6 +33,17 @@
 //     https://www8.garmin.com/manuals/webhelp/GUID-708A8F4D-9A78-49CF-9528-DE109BBCC472/EN-US/GUID-C21BE0C8-A08E-4DA1-B6C6-2E0E2DDDB372.html
 //     This app does not fetch a Training Readiness score, so the sleep,
 //     Body Battery, HRV and resting-HR signals below are used as a proxy.
+//
+//   - Training Effect (0 none, 1 minor, 2 maintaining, 3 improving, 4 highly
+//     improving, 5 overreaching) is Garmin's own 0-5 intensity scale:
+//     https://www.garmin.com/en-US/garmin-technology/running-science/physiological-measurements/aerobic-training-effect/
+//     The workout note compares aerobic Training Effect, duration and average
+//     heart rate with the person's earlier sessions of the same activity type.
+//     It is a descriptive comparison, not Garmin Training Load and not a
+//     readiness score. The per-activity activityTrainingLoad field exists in
+//     the live API but was absent from most activities, so it is not used.
+//     Like the other signals here, the workout note does not change the tier;
+//     it explains recent training in the same plain, non-medical voice.
 package recommend
 
 import (
@@ -56,6 +67,7 @@ const (
 type Recommendation struct {
 	Headline    string `json:"headline"`
 	Body        string `json:"body"`
+	WorkoutNote string `json:"workoutNote,omitempty"`
 	Tier        Tier   `json:"tier"`
 	HasBaseline bool   `json:"hasBaseline"`
 }
@@ -74,8 +86,10 @@ const (
 	// minBaselineDays avoids pretending that one or two readings are a trend.
 	// Garmin itself needs about 7 days before a weekly HRV average appears and
 	// around 3 weeks before a full HRV baseline is ready (source in the package
-	// comment). Three stored days is a modest local minimum; below that this
-	// package explicitly falls back to today-only advice.
+	// comment). For workouts, the same minimum means three earlier sessions of
+	// the same activity type. Three stored days is a modest local minimum; below
+	// that this package explicitly falls back to today-only advice or says the
+	// workout type has no personal baseline yet.
 	minBaselineDays = 3
 
 	// rhrElevatedBPM is an engineering threshold, not a Garmin or medical
@@ -108,16 +122,20 @@ type baseline struct {
 }
 
 // Recommend produces a short headline, a 1-2 sentence explanation, and a tier.
-// history may be nil or short; in that case the explanation says plainly that
-// there is no personal baseline yet and the advice is based on today only.
-func Recommend(stats garmin.Stats, history []garmin.Stats) Recommendation {
+// history and activities may be nil or short; in that case the explanation says
+// plainly that there is no personal baseline yet and the advice is based on
+// today only. The workout comparison is descriptive: it does not change the
+// recovery tier.
+func Recommend(stats garmin.Stats, history []garmin.Stats, activities []garmin.Activity) Recommendation {
 	t := readToday(stats)
 	b := buildBaseline(history, stats.Date)
+	workout := workoutComparison(stats.Date, activities)
 
-	if !t.hasSleep && !t.hasBattery && !t.hasHRV && !t.hasRHR {
+	if !t.hasSleep && !t.hasBattery && !t.hasHRV && !t.hasRHR && !workout.hasRecent {
 		return Recommendation{
 			Headline:    "Not enough data yet",
 			Body:        "Garmin didn't return sleep, Body Battery, HRV, or resting heart rate for today, so there isn't a readout to give. Sync your watch and check again.",
+			WorkoutNote: workout.note,
 			Tier:        TierCaution,
 			HasBaseline: false,
 		}
@@ -191,17 +209,25 @@ func Recommend(stats garmin.Stats, history []garmin.Stats) Recommendation {
 
 	note := baselineNote(t, b)
 	body := firstSentence(t)
-	if note != "" {
-		body += " " + note + " — " + adviceFor(tier)
-	} else {
-		body += " Not enough history for a personal baseline yet — this reads today only, so " + adviceFor(tier)
+	switch {
+	case note != "":
+		body += " " + note
+	case workout.hasBaseline:
+		body += " Not enough recent sleep and HRV history for a personal recovery baseline yet"
+	default:
+		body += " Not enough history for a personal baseline yet — this reads today only"
 	}
+	if workout.note != "" {
+		body += ". " + workout.note
+	}
+	body += " " + capitalizeFirst(adviceFor(tier))
 
 	return Recommendation{
 		Headline:    headlineFor(tier),
 		Body:        body,
+		WorkoutNote: workout.note,
 		Tier:        tier,
-		HasBaseline: note != "",
+		HasBaseline: note != "" || workout.hasBaseline,
 	}
 }
 
@@ -294,6 +320,13 @@ func adviceFor(tier Tier) string {
 	default:
 		return "a normal training day fits; keep the effort moderate and listen to your body."
 	}
+}
+
+func capitalizeFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 func firstSentence(t today) string {

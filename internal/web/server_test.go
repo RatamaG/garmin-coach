@@ -49,6 +49,7 @@ func TestDashboardShellRenders(t *testing.T) {
 		"manifest.webmanifest",
 		"sleep-duration",
 		"SYNCING WITH GARMIN",
+		"workoutNote",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard shell is missing %q", want)
@@ -167,6 +168,14 @@ func TestStatsWithFakeGarmin(t *testing.T) {
 		case r.URL.Path == "/wellness-service/wellness/bodyBattery/reports/daily":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`[]`))
+		case r.URL.Path == "/activitylist-service/activities/search/activities":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[
+				{"activityId":4,"activityType":{"typeKey":"indoor_cardio"},"startTimeLocal":"2026-12-10 06:15:00","duration":4200,"averageHR":155,"aerobicTrainingEffect":4.2},
+				{"activityId":3,"activityType":{"typeKey":"indoor_cardio"},"startTimeLocal":"2026-12-09 06:15:00","duration":3000,"averageHR":140,"aerobicTrainingEffect":3.0},
+				{"activityId":2,"activityType":{"typeKey":"indoor_cardio"},"startTimeLocal":"2026-12-08 06:15:00","duration":3000,"averageHR":140,"aerobicTrainingEffect":3.0},
+				{"activityId":1,"activityType":{"typeKey":"indoor_cardio"},"startTimeLocal":"2026-12-07 06:15:00","duration":3000,"averageHR":140,"aerobicTrainingEffect":3.0}
+			]`))
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -179,7 +188,9 @@ func TestStatsWithFakeGarmin(t *testing.T) {
 		TokenFile: filepath.Join(t.TempDir(), "token.json"),
 		Timeout:   5 * time.Second,
 	})
-	response := get(t, testServer(t, client), "/api/stats")
+	s := testServer(t, client)
+	s.now = func() time.Time { return time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC) }
+	response := get(t, s, "/api/stats")
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -202,5 +213,11 @@ func TestStatsWithFakeGarmin(t *testing.T) {
 	}
 	if payload.Recommendation.Headline == "" || payload.Recommendation.Body == "" || payload.Recommendation.Tier == "" {
 		t.Errorf("recommendation = %+v, want a full readout", payload.Recommendation)
+	}
+	if !strings.Contains(payload.Recommendation.WorkoutNote, "harder than usual") {
+		t.Errorf("workout note = %q, want the activity comparison", payload.Recommendation.WorkoutNote)
+	}
+	if !strings.Contains(payload.Recommendation.Body, payload.Recommendation.WorkoutNote) {
+		t.Errorf("body %q should include the workout note", payload.Recommendation.Body)
 	}
 }

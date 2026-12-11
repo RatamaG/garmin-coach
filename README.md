@@ -1,8 +1,8 @@
 # Rest Coach
 
 A tiny, mobile-first, pixel-art dashboard for **your own** Garmin Connect data:
-last night's sleep, Body Battery, steps, resting heart rate, HRV, and a short
-daily recommendation based on those signals.
+last night's sleep, Body Battery, steps, resting heart rate, HRV, recent
+workouts, and a short daily recommendation based on those signals.
 
 It is a single Go binary serving one HTML page, with no database, no build step,
 no npm, and no external image assets. Open it from Safari on an iPhone and use
@@ -12,7 +12,7 @@ no npm, and no external image assets. Open it from Safari on an iPhone and use
         .   *      .
      .        *        .
         R E S T   C O A C H
-      sleep · energy · steps
+      sleep · energy · training
 ```
 
 > Personal project. Not affiliated with, endorsed by, or supported by Garmin.
@@ -33,6 +33,14 @@ it for a 24-hour bearer token. **No Garmin email or password is used, stored, or
 scraped.**
 
 This project uses that official Personal API.
+
+The app's activity comparison was checked against a real Personal API response
+rather than guessed from the Swagger page. The endpoints and fields it relies on
+are listed under [Endpoints used](#how-it-works). In particular, the live
+activity list returns `aerobicTrainingEffect` and `anaerobicTrainingEffect` on
+every activity but `activityTrainingLoad` only sporadically, so the comparison
+uses Training Effect, duration, and average heart rate. It does not invent a
+Training Load number.
 
 ### The research
 
@@ -65,10 +73,11 @@ As of late 2026:
 ### Why hand-rolled?
 
 There is no maintained Go library for the official Personal API. The API surface
-this dashboard needs is small (five GETs plus one token exchange), so the client
-lives in [`internal/garmin`](internal/garmin/garmin.go) as a dependency-free,
-readable implementation of the official protocol. That also keeps the secret
-handling explicit and auditable.
+this dashboard needs is small (five wellness GETs, one recent-activities GET,
+plus one token exchange), so the client lives in
+[`internal/garmin`](internal/garmin/garmin.go) as a dependency-free, readable
+implementation of the official protocol. That also keeps the secret handling
+explicit and auditable.
 
 ### Disclaimer
 
@@ -90,6 +99,14 @@ risk.
   and Body Battery bands, plus HRV and resting heart rate compared with your
   own recent 7-day history. With no history yet it says so and falls back to
   today's values only.
+- **A workout comparison** — the most recent workout from today or yesterday is
+  compared with your own earlier sessions of the same activity type (cardio,
+  tennis, swim, run, …). It reports whether that session was noticeably harder,
+  lighter, or in line with your recent pattern, using Garmin's aerobic Training
+  Effect, duration, and average heart rate. With no recent workout it says
+  "No workout logged today or yesterday"; with fewer than three earlier sessions
+  of that type it says there is no personal baseline yet instead of inventing
+  one.
 - **Last night's sleep** — duration, Garmin sleep score, deep/light/REM/awake
   breakdown, bedtime → wake time, average sleep stress.
 - **Body Battery** — latest value, daily max/min, charged/drained.
@@ -218,7 +235,8 @@ iPhone browser
 Go server
     │  1. POST /personalapitoken-service/.../token   Authorization: ApiKey <key>
     │     ← 24 h bearer JWT
-    │  2. five GETs in parallel with Authorization: Bearer <token>
+    │  2. five wellness GETs in parallel with Authorization: Bearer <token>
+    │  3. recent activities + 7-day recovery history (best effort)
     ▼
 Garmin Connect Personal API
 ```
@@ -232,6 +250,17 @@ Endpoints used:
 | HRV | `/hrv-service/hrv/{date}` |
 | Resting HR + 7-day average | `/wellness-service/wellness/dailyHeartRate?date=…` |
 | Body Battery latest/min/max | `/wellness-service/wellness/bodyBattery/reports/daily?startDate=…&endDate=…` |
+| Recent workouts + Training Effect | `/activitylist-service/activities/search/activities?start=0&limit=100&startDate=…&endDate=…` |
+
+The activity date filters are **camelCase** `startDate` / `endDate`, matching
+Garmin's official Python client (`search_activities`). The snake_case
+`start_date` / `end_date` form is accepted by the server but silently ignored;
+it was verified live that camelCase is what actually filters.
+
+The per-activity detail endpoint (`/activity-service/activity/{activity_id}`)
+was inspected while confirming the response shape. It nests the same metrics
+under `summaryDTO` (with `trainingEffect` as the aerobic value), but the
+dashboard only needs the list endpoint and does not issue per-activity requests.
 
 Each request is independent. A failing endpoint produces a warning, not a
 failed page. A 401 triggers one token re-exchange and one retry. The token
@@ -244,12 +273,27 @@ sleep and HRV need one request per day. Those history requests are best-effort;
 if Garmin cannot return them, the recommendation simply falls back to today’s
 values and says so.
 
+For the workout comparison, the app reads the previous 28 days of activities in
+one request and keeps only earlier sessions of the same activity type. It needs
+at least three of them before it compares; below that it names the session but
+says there is no personal baseline for that type yet. The comparison is also
+best-effort: if the activity request fails, the recovery readout still renders.
+
+Garmin’s Training Effect is the primary intensity signal because it was present
+on every activity in the live sample. Duration and average heart rate are
+supporting signals. `activityTrainingLoad` was present on only one of sixty
+activities, so it is not treated as available and no Training Load number is
+invented. The thresholds used to call a session “harder” or “lighter” are local
+engineering choices (±0.5 Training Effect, ±5 bpm, and ≥15% duration with a
+five-minute minimum difference), not Garmin or medical cutoffs; the note always
+shows the actual numbers it compared.
+
 ### HTTP routes
 
 | Route | Purpose |
 | --- | --- |
 | `GET /` | The dashboard shell |
-| `GET /api/stats` | Fresh JSON for today plus a `recommendation` object; `503` when the key is missing, `502`/`504` for upstream problems |
+| `GET /api/stats` | Fresh JSON for today plus a `recommendation` object (including `workoutNote`); `503` when the key is missing, `502`/`504` for upstream problems |
 | `GET /healthz` | `{"ok":true,"garminConfigured":true|false}` |
 | `GET /manifest.webmanifest` | PWA manifest |
 | `GET /icon-192.png`, `/icon-512.png`, `/apple-touch-icon.png`, `/favicon.png` | Generated pixel-moon PNGs (no binary assets in the repo) |
@@ -262,9 +306,13 @@ values and says so.
 ```
 cmd/server/main.go              entry point, env config, graceful shutdown
 internal/garmin/garmin.go       official Personal API client + token cache
+internal/garmin/activities.go   activity list + Training Effect fields
 internal/garmin/garmin_test.go  fake-Garmin tests (no real credentials needed)
+internal/garmin/activities_test.go  activity-list parsing tests
 internal/recommend/recommend.go       recommendation rules + cited bands
+internal/recommend/recommend_workout.go  workout comparison heuristics
 internal/recommend/recommend_test.go  recommendation unit tests
+internal/recommend/recommend_workout_test.go  workout comparison tests
 internal/web/server.go          routes, JSON API, security headers
 internal/web/dashboard.html     the entire pixel dashboard (inline CSS + JS)
 internal/web/icon.go            runtime-generated PNG app icons
@@ -470,9 +518,15 @@ its tokens stop working immediately. Delete `.garmin-token.json` too.
 ## Limitations / notes
 
 - **One user, one account.** No multi-user support.
-- **No database.** The recommendation fetches the previous 7 days on demand to
-  build a personal baseline; nothing is persisted. If that history is
-  unavailable, the card explains that it is reading today only.
+- **No database.** The recommendation fetches the previous 7 days of recovery
+  data and up to 28 days of activities on demand to build personal baselines;
+  nothing is persisted. If that history is unavailable, the card explains that
+  it is reading today only or that there is no baseline yet.
+- **The workout note is a comparison, not a Training Load score.** It uses
+  Garmin’s aerobic Training Effect, duration, and average heart rate against
+  the same activity type from the person’s own recent history. Per-activity
+  `activityTrainingLoad` is sparse in the live response, so it is not used. The
+  note does not change the recovery tier; it adds context.
 - **Data availability depends on Garmin and your device.** Sleep/HRV/Body
   Battery are only present if your watch records them and has synced.
 - **"Today" follows `TZ`.** If the server runs in UTC and you are not, set `TZ`

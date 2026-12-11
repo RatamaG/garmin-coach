@@ -940,7 +940,7 @@
       <span class="spark" aria-hidden="true"></span>
       <div>
         <h1>REST COACH</h1>
-        <p>sleep · energy · steps</p>
+        <p>sleep · energy · training</p>
       </div>
     </div>
     <div class="day-chip" id="day">TODAY</div>
@@ -1028,7 +1028,7 @@
           <h2 class="rec-headline" id="rec-headline">Reading today’s data…</h2>
         </div>
       </div>
-      <p class="rec-body" id="rec-body">Checking sleep, energy, and your recent baseline.</p>
+      <p class="rec-body" id="rec-body">Checking sleep, energy, HRV, and recent workouts.</p>
       <p class="rec-foot" id="rec-foot">Today + recent baseline</p>
     </section>
 
@@ -1174,9 +1174,15 @@
     recCard.dataset.tier = tiers.includes(recommendation.tier) ? recommendation.tier : "caution";
     setText("rec-headline", recommendation.headline);
     setText("rec-body", recommendation.body);
-    setText("rec-foot", recommendation.hasBaseline
+    let foot = recommendation.hasBaseline
       ? "Today + your recent baseline"
-      : "Today only · baseline still building");
+      : "Today only · baseline still building";
+    if (recommendation.workoutNote) {
+      foot += String(recommendation.workoutNote).startsWith("No workout")
+        ? " · no recent workout"
+        : " · workout vs your history";
+    }
+    setText("rec-foot", foot);
     recCard.hidden = false;
   }
 

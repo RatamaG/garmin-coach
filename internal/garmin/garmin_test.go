@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,10 @@ type fakeGarmin struct {
 	noSummary  bool
 	noBattery  bool
 	altFormats bool
+
+	noActivities      bool
+	activitiesBody    string
+	lastActivityQuery url.Values
 }
 
 func newFakeGarmin(t *testing.T) *fakeGarmin {
@@ -166,6 +171,23 @@ func (f *fakeGarmin) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(`[{"date":"` + testDate + `","charged":61,"drained":45,"bodyBatteryValuesArray":[[1,50],[2,72]],"bodyBatteryValueDescriptorDTOList":[{"bodyBatteryValueDescriptorIndex":0,"bodyBatteryValueDescriptorKey":"timestamp"},{"bodyBatteryValueDescriptorIndex":1,"bodyBatteryValueDescriptorKey":"bodyBatteryLevel"}]}]`)
+	case r.URL.Path == "/activitylist-service/activities/search/activities":
+		f.lastActivityQuery = r.URL.Query()
+		if f.noActivities {
+			write(`[]`)
+			return
+		}
+		if f.activitiesBody != "" {
+			write(f.activitiesBody)
+			return
+		}
+		// Shape copied from a real Personal API response: durations, calories
+		// and HRs are JSON floats, activityType is a nested object, and
+		// activityTrainingLoad is present on only one of the two activities.
+		write(`[
+			{"activityId":11111111111,"activityName":"Example Tennis","activityType":{"typeId":227,"typeKey":"tennis_v2"},"startTimeLocal":"2026-12-10 06:11:51","duration":5801.4267578125,"distance":2584.840087890625,"calories":691,"averageHR":126,"maxHR":180,"aerobicTrainingEffect":2.5999999046325684,"anaerobicTrainingEffect":2.200000047683716,"trainingEffectLabel":"AEROBIC_BASE","activityTrainingLoad":103.8592529296875,"moderateIntensityMinutes":60,"vigorousIntensityMinutes":21},
+			{"activityId":11111111112,"activityName":"Example Cardio","activityType":{"typeId":11,"typeKey":"indoor_cardio"},"startTimeLocal":"2026-12-09 06:14:40","duration":4666.77294921875,"distance":0,"calories":630,"averageHR":134,"maxHR":164,"aerobicTrainingEffect":2.5999999046325684,"anaerobicTrainingEffect":0,"moderateIntensityMinutes":48,"vigorousIntensityMinutes":22}
+		]`)
 	default:
 		http.NotFound(w, r)
 	}

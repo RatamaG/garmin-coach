@@ -102,7 +102,7 @@ func TestRecommendTiers(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Recommend(tc.stats, nil)
+			got := Recommend(tc.stats, nil, nil)
 			if got.Tier != tc.wantTier {
 				t.Errorf("tier = %q, want %q (body: %s)", got.Tier, tc.wantTier, got.Body)
 			}
@@ -131,7 +131,7 @@ func TestRecommendUsesPersonalBaseline(t *testing.T) {
 			BodyBattery: &garmin.BodyBatteryStats{Latest: ptr(55)},
 			HRV:         &garmin.HRVStats{LastNightAvg: 40, Status: "LOW"},
 		}
-		got := Recommend(stats, history)
+		got := Recommend(stats, history, nil)
 		if !got.HasBaseline {
 			t.Error("HasBaseline = false, want true")
 		}
@@ -150,7 +150,7 @@ func TestRecommendUsesPersonalBaseline(t *testing.T) {
 			BodyBattery:      &garmin.BodyBatteryStats{Latest: ptr(55)},
 			RestingHeartRate: &garmin.HeartRateStats{Value: 58},
 		}
-		got := Recommend(stats, history)
+		got := Recommend(stats, history, nil)
 		if !got.HasBaseline {
 			t.Error("HasBaseline = false, want true")
 		}
@@ -164,7 +164,7 @@ func TestRecommendUsesPersonalBaseline(t *testing.T) {
 }
 
 func TestRecommendWithoutHistorySaysTodayOnly(t *testing.T) {
-	got := Recommend(dayWith("2026-12-10", 68, 40), nil)
+	got := Recommend(dayWith("2026-12-10", 68, 40), nil, nil)
 	if got.HasBaseline {
 		t.Error("HasBaseline = true, want false")
 	}
@@ -184,7 +184,7 @@ func TestRecommendIgnoresTodaysEntryInHistory(t *testing.T) {
 	history := []garmin.Stats{
 		historyDay("2026-12-10", 90, 70, 45),
 	}
-	got := Recommend(stats, history)
+	got := Recommend(stats, history, nil)
 	if got.HasBaseline {
 		t.Error("HasBaseline = true, want false: today's entry must not seed the baseline")
 	}
@@ -195,7 +195,7 @@ func TestRecommendPartialDataStillReturnsAReadout(t *testing.T) {
 		Date: "2026-12-10",
 		HRV:  &garmin.HRVStats{LastNightAvg: 48, Status: "BALANCED"},
 	}
-	got := Recommend(stats, nil)
+	got := Recommend(stats, nil, nil)
 	if got.Tier == "" || got.Headline == "" || got.Body == "" {
 		t.Fatalf("partial data should still produce a readout: %+v", got)
 	}
@@ -205,7 +205,7 @@ func TestRecommendPartialDataStillReturnsAReadout(t *testing.T) {
 }
 
 func TestRecommendWithNoMetrics(t *testing.T) {
-	got := Recommend(garmin.Stats{Date: "2026-12-10"}, nil)
+	got := Recommend(garmin.Stats{Date: "2026-12-10"}, nil, nil)
 	if got.Tier != TierCaution {
 		t.Errorf("tier = %q, want %q", got.Tier, TierCaution)
 	}
