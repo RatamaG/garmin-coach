@@ -45,7 +45,7 @@ func TestRecommendTiers(t *testing.T) {
 			name:       "low battery and poor sleep is a rest day",
 			stats:      dayWith("2026-12-10", 52, 18),
 			wantTier:   TierRest,
-			wantPhrase: "Sleep scored 52 (Poor) and Body Battery is only 18/100.",
+			wantPhrase: "Sleep scored 52 (Poor) and Body Battery is at 18/100.",
 		},
 		{
 			name:       "excellent sleep and very high battery is great",
@@ -85,7 +85,7 @@ func TestRecommendTiers(t *testing.T) {
 				HRV:         &garmin.HRVStats{LastNightAvg: 55, Status: "BALANCED"},
 			},
 			wantTier:   TierCaution,
-			wantPhrase: "Body Battery is only 20/100",
+			wantPhrase: "Body Battery is at 20/100",
 		},
 		{
 			name: "low HRV is not called good just because sleep and battery are strong",
@@ -214,6 +214,9 @@ func TestRecommendWithNoMetrics(t *testing.T) {
 	}
 	if !strings.Contains(got.Body, "Sync your watch") {
 		t.Errorf("body %q should suggest syncing", got.Body)
+	}
+	if len(got.Insights) != 0 {
+		t.Errorf("insights = %+v, want none when no signal has data", got.Insights)
 	}
 }
 

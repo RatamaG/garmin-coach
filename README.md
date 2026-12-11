@@ -2,7 +2,7 @@
 
 A tiny, mobile-first, pixel-art dashboard for **your own** Garmin Connect data:
 last night's sleep, Body Battery, steps, resting heart rate, HRV, recent
-workouts, and a short daily recommendation based on those signals.
+workouts, and a set of short daily insight cards based on those signals.
 
 It is a single Go binary serving one HTML page, with no database, no build step,
 no npm, and no external image assets. Open it from Safari on an iPhone and use
@@ -93,12 +93,18 @@ risk.
 
 ## What it shows
 
-- **A daily recommendation** — a short, friendly readout in the dashboard
-  ("Rest day", "Take it easy", "Good to train", or "Great day to push"),
-  explaining which numbers led there. It uses Garmin's published sleep-score
-  and Body Battery bands, plus HRV and resting heart rate compared with your
-  own recent 7-day history. With no history yet it says so and falls back to
-  today's values only.
+- **Daily insight cards** — instead of one long paragraph, the dashboard shows
+  a small stack of cards: an overall verdict ("Rest day", "Take it easy", "Good
+  to train", or "Great day to push") plus one card per signal that actually has
+  data today (sleep, energy, recovery/HRV, and the recent-workout comparison).
+  Missing signals are skipped rather than padded with an empty card. Each state
+  has several neutral or warmly matter-of-fact phrasings; the wording changes
+  from day to day but stays stable within the same day and the same inputs, so
+  a refresh does not feel random. Low scores, short nights and lighter sessions
+  are described as observations and suggestions, never as failures. The cards
+  use Garmin's published sleep-score and Body Battery bands, plus HRV and
+  resting heart rate compared with your own recent 7-day history. With no
+  history yet they say so and fall back to today's values only.
 - **A workout comparison** — the most recent workout from today or yesterday is
   compared with your own earlier sessions of the same activity type (cardio,
   tennis, swim, run, …). It reports whether that session was noticeably harder,
@@ -114,8 +120,10 @@ risk.
 - **Resting heart rate** — today's value and Garmin's 7-day average.
 - **HRV** — overnight average, 7-day average, Garmin status (BALANCED,
   UNBALANCED, LOW, …).
-- A small pixel bear whose mood follows the sleep score (rested / steady /
-  tired), plus a short coach line.
+- A small pixel bear whose pose follows the sleep score and, secondarily, Body
+  Battery: asleep with z's, a groggy lie-in after a short night, a drowsy
+  half-open pose after a fair night, or sitting up with open eyes and a smile
+  after a good or excellent night. Plus a short coach line.
 
 If a metric is not available (device doesn't support it, watch hasn't synced, or
 Garmin returns an error), that card shows a friendly "no data" state and the
@@ -293,11 +301,29 @@ shows the actual numbers it compared.
 | Route | Purpose |
 | --- | --- |
 | `GET /` | The dashboard shell |
-| `GET /api/stats` | Fresh JSON for today plus a `recommendation` object (including `workoutNote`); `503` when the key is missing, `502`/`504` for upstream problems |
+| `GET /api/stats` | Fresh JSON for today plus a `recommendation` object containing `headline`, `body`, `tier`, `hasBaseline`, `workoutNote`, and `insights`; `503` when the key is missing, `502`/`504` for upstream problems |
 | `GET /healthz` | `{"ok":true,"garminConfigured":true|false}` |
 | `GET /manifest.webmanifest` | PWA manifest |
 | `GET /icon-192.png`, `/icon-512.png`, `/apple-touch-icon.png`, `/favicon.png` | Generated pixel-moon PNGs (no binary assets in the repo) |
 | `GET /robots.txt` | `Disallow: /` |
+
+The `recommendation.insights` array is the card list the dashboard renders. Each
+entry is `{kind, headline, body, tier}` and `kind` is one of `sleep`, `energy`,
+`recovery`, `workout`, or `verdict`. The `verdict` entry mirrors the overall
+`headline` and `tier`; the other entries are present only when their signal has
+data for today:
+
+```json
+"insights": [
+  { "kind": "sleep", "headline": "52/100 · Short", "body": "…", "tier": "caution" },
+  { "kind": "energy", "headline": "42/100", "body": "…", "tier": "good" },
+  { "kind": "verdict", "headline": "Take it easy", "body": "…", "tier": "caution" }
+]
+```
+
+`headline`, `body`, `tier`, `hasBaseline`, and `workoutNote` remain on the
+recommendation object for backward compatibility with anything reading the
+older shape.
 
 ---
 
@@ -311,8 +337,10 @@ internal/garmin/garmin_test.go  fake-Garmin tests (no real credentials needed)
 internal/garmin/activities_test.go  activity-list parsing tests
 internal/recommend/recommend.go       recommendation rules + cited bands
 internal/recommend/recommend_workout.go  workout comparison heuristics
+internal/recommend/insights.go        insight cards + deterministic phrasing pools
 internal/recommend/recommend_test.go  recommendation unit tests
 internal/recommend/recommend_workout_test.go  workout comparison tests
+internal/recommend/insights_test.go   insight shape, determinism, phrase-pool tests
 internal/web/server.go          routes, JSON API, security headers
 internal/web/dashboard.html     the entire pixel dashboard (inline CSS + JS)
 internal/web/icon.go            runtime-generated PNG app icons
@@ -518,10 +546,10 @@ its tokens stop working immediately. Delete `.garmin-token.json` too.
 ## Limitations / notes
 
 - **One user, one account.** No multi-user support.
-- **No database.** The recommendation fetches the previous 7 days of recovery
-  data and up to 28 days of activities on demand to build personal baselines;
-  nothing is persisted. If that history is unavailable, the card explains that
-  it is reading today only or that there is no baseline yet.
+- **No database.** The insight cards fetch the previous 7 days of recovery data
+  and up to 28 days of activities on demand to build personal baselines; nothing
+  is persisted. If that history is unavailable, the cards explain that they are
+  reading today only or that there is no baseline yet.
 - **The workout note is a comparison, not a Training Load score.** It uses
   Garmin’s aerobic Training Effect, duration, and average heart rate against
   the same activity type from the person’s own recent history. Per-activity

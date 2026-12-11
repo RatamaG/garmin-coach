@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rafaeltamara/garmin-coach/internal/garmin"
+	"github.com/rafaeltamara/garmin-coach/internal/recommend"
 )
 
 func testServer(t *testing.T, client *garmin.Client) *Server {
@@ -43,8 +44,8 @@ func TestDashboardShellRenders(t *testing.T) {
 		"BODY BATTERY",
 		"RESTING HR",
 		"HRV",
-		"Coach says",
-		"rec-card",
+		"TODAY’S READ",
+		"insight-grid",
 		"apple-mobile-web-app-capable",
 		"manifest.webmanifest",
 		"sleep-duration",
@@ -219,5 +220,27 @@ func TestStatsWithFakeGarmin(t *testing.T) {
 	}
 	if !strings.Contains(payload.Recommendation.Body, payload.Recommendation.WorkoutNote) {
 		t.Errorf("body %q should include the workout note", payload.Recommendation.Body)
+	}
+	if len(payload.Recommendation.Insights) < 2 {
+		t.Fatalf("insights = %+v, want a workout card and a verdict", payload.Recommendation.Insights)
+	}
+	var workoutInsight *recommend.Insight
+	for i := range payload.Recommendation.Insights {
+		insight := &payload.Recommendation.Insights[i]
+		if insight.Kind == "" || insight.Headline == "" || insight.Body == "" || insight.Tier == "" {
+			t.Errorf("insight is missing a field: %+v", insight)
+		}
+		if insight.Kind == "workout" {
+			workoutInsight = insight
+		}
+	}
+	if workoutInsight == nil {
+		t.Fatal("insights are missing the workout card")
+	}
+	if !strings.Contains(workoutInsight.Body, "1h 10m at 155 bpm average") {
+		t.Errorf("workout insight %q should include the session's actual numbers", workoutInsight.Body)
+	}
+	if !strings.Contains(response.Body.String(), `"insights"`) {
+		t.Error("/api/stats JSON should include the insights field")
 	}
 }

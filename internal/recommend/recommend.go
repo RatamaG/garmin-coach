@@ -44,6 +44,14 @@
 //     the live API but was absent from most activities, so it is not used.
 //     Like the other signals here, the workout note does not change the tier;
 //     it explains recent training in the same plain, non-medical voice.
+//
+// The dashboard renders the Recommendation as several short insight cards (see
+// insights.go). Each card has a pool of phrasings per state, chosen
+// deterministically from the date, kind and state so a refresh is stable and a
+// new day can read differently. Every phrasing is written as a neutral or
+// warmly matter-of-fact observation plus what it suggests for today: a short
+// night, a low Body Battery or a lighter session is useful information, not a
+// personal failure.
 package recommend
 
 import (
@@ -63,13 +71,16 @@ const (
 	TierGreat   Tier = "great"
 )
 
-// Recommendation is the JSON shape returned inside /api/stats.
+// Recommendation is the JSON shape returned inside /api/stats. Insights is the
+// card list the dashboard renders; Headline, Body and Tier remain for backward
+// compatibility and give the page one overall read at a glance.
 type Recommendation struct {
-	Headline    string `json:"headline"`
-	Body        string `json:"body"`
-	WorkoutNote string `json:"workoutNote,omitempty"`
-	Tier        Tier   `json:"tier"`
-	HasBaseline bool   `json:"hasBaseline"`
+	Headline    string    `json:"headline"`
+	Body        string    `json:"body"`
+	WorkoutNote string    `json:"workoutNote,omitempty"`
+	Tier        Tier      `json:"tier"`
+	HasBaseline bool      `json:"hasBaseline"`
+	Insights    []Insight `json:"insights"`
 }
 
 const (
@@ -121,11 +132,11 @@ type baseline struct {
 	rhr   []int
 }
 
-// Recommend produces a short headline, a 1-2 sentence explanation, and a tier.
-// history and activities may be nil or short; in that case the explanation says
-// plainly that there is no personal baseline yet and the advice is based on
-// today only. The workout comparison is descriptive: it does not change the
-// recovery tier.
+// Recommend produces a short headline, a 1-2 sentence explanation, and a tier,
+// plus one short insight per signal that has data today. history and activities
+// may be nil or short; in that case the explanation says plainly that there is
+// no personal baseline yet and the advice is based on today only. The workout
+// comparison is descriptive: it does not change the recovery tier.
 func Recommend(stats garmin.Stats, history []garmin.Stats, activities []garmin.Activity) Recommendation {
 	t := readToday(stats)
 	b := buildBaseline(history, stats.Date)
@@ -138,6 +149,7 @@ func Recommend(stats garmin.Stats, history []garmin.Stats, activities []garmin.A
 			WorkoutNote: workout.note,
 			Tier:        TierCaution,
 			HasBaseline: false,
+			Insights:    []Insight{},
 		}
 	}
 
@@ -228,6 +240,7 @@ func Recommend(stats garmin.Stats, history []garmin.Stats, activities []garmin.A
 		WorkoutNote: workout.note,
 		Tier:        tier,
 		HasBaseline: note != "" || workout.hasBaseline,
+		Insights:    buildInsights(t, b, workout, tier, stats.Date),
 	}
 }
 
@@ -335,11 +348,7 @@ func firstSentence(t today) string {
 		parts = append(parts, fmt.Sprintf("Sleep scored %d (%s)", t.sleepScore, sleepBand(t.sleepScore)))
 	}
 	if t.hasBattery {
-		if t.battery <= 25 {
-			parts = append(parts, fmt.Sprintf("Body Battery is only %d/100", t.battery))
-		} else {
-			parts = append(parts, fmt.Sprintf("Body Battery is at %d/100", t.battery))
-		}
+		parts = append(parts, fmt.Sprintf("Body Battery is at %d/100", t.battery))
 	}
 	if len(parts) == 0 {
 		switch {

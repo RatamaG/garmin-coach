@@ -28,11 +28,21 @@ const (
 	workoutDurationMinDifference = 5 * 60
 )
 
-// workoutReadout is the workout part of the daily recommendation.
+// workoutReadout is the workout part of the daily recommendation. state mirrors
+// the branches the note already uses, so the dashboard can phrase the workout
+// insight without re-deriving the comparison. when, label, summary, baseline
+// and priorCount are kept for that card; note stays the stable, factual
+// sentence used by WorkoutNote and the backward-compatible Body.
 type workoutReadout struct {
 	note        string
 	hasBaseline bool
 	hasRecent   bool
+	state       string
+	when        string
+	label       string
+	summary     string
+	baseline    string
+	priorCount  int
 }
 
 // workoutComparison compares the most recent workout (today or yesterday) with
@@ -48,6 +58,8 @@ func workoutComparison(todayDate string, activities []garmin.Activity) workoutRe
 	const noWorkout = "No workout logged today or yesterday."
 
 	if todayDate == "" || len(activities) == 0 {
+		// No activity data to say anything useful about; the note stays for
+		// backward compatibility, but no workout insight is produced.
 		return workoutReadout{note: noWorkout}
 	}
 
@@ -69,7 +81,7 @@ func workoutComparison(todayDate string, activities []garmin.Activity) workoutRe
 		}
 	}
 	if pick == nil {
-		return workoutReadout{note: noWorkout}
+		return workoutReadout{note: noWorkout, state: "none"}
 	}
 
 	prior := make([]garmin.Activity, 0, len(activities))
@@ -89,30 +101,53 @@ func workoutComparison(todayDate string, activities []garmin.Activity) workoutRe
 
 	if len(prior) < minBaselineDays {
 		note := fmt.Sprintf("%s %s: %s.", when, label, summary)
+		state := "no-baseline"
 		if len(prior) == 0 {
+			state = "first-session"
 			note += fmt.Sprintf(" No earlier %s sessions in your recent history to compare with yet.", label)
 		} else {
 			note += fmt.Sprintf(" Only %d %s session%s in your recent history to compare with, so there is no personal baseline for this type yet.",
 				len(prior), label, plural(len(prior)))
 		}
-		return workoutReadout{note: note, hasRecent: true}
+		return workoutReadout{
+			note:       note,
+			hasRecent:  true,
+			state:      state,
+			when:       when,
+			label:      label,
+			summary:    summary,
+			priorCount: len(prior),
+		}
 	}
 
 	harder, lighter, compared := compareWorkout(*pick, prior)
 	baseline := describeWorkoutBaseline(prior)
 
 	var note string
+	state := "typical"
 	switch {
 	case harder > lighter:
+		state = "harder"
 		note = fmt.Sprintf("%s %s was harder than usual: %s, against your recent average of %s.",
 			when, label, summary, baseline)
 	case lighter > harder:
+		state = "lighter"
 		note = fmt.Sprintf("%s %s was lighter than usual: %s, against your recent average of %s.",
 			when, label, summary, baseline)
 	default:
 		note = fmt.Sprintf("%s %s was in line with your recent pattern: %s.", when, label, summary)
 	}
-	return workoutReadout{note: note, hasBaseline: compared, hasRecent: true}
+	return workoutReadout{
+		note:        note,
+		hasBaseline: compared,
+		hasRecent:   true,
+		state:       state,
+		when:        when,
+		label:       label,
+		summary:     summary,
+		baseline:    baseline,
+		priorCount:  len(prior),
+	}
 }
 
 // compareWorkout returns weighted harder/lighter signals. Training Effect is

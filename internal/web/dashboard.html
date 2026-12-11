@@ -325,6 +325,35 @@
     height: 50px;
     z-index: 3;
   }
+  .face {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 50px;
+    transition: bottom .18s steps(3, end);
+  }
+  .torso {
+    display: none;
+    position: absolute;
+    left: 18px;
+    bottom: 0;
+    width: 40px;
+    height: 28px;
+    background: #c88f69;
+    border: 3px solid var(--ink);
+    z-index: 0;
+  }
+  .torso::after {
+    content: "";
+    position: absolute;
+    left: 5px;
+    top: 5px;
+    width: 18px;
+    height: 12px;
+    background: #e6b892;
+    border: 2px solid var(--ink);
+  }
   .ear {
     position: absolute;
     top: -8px;
@@ -343,6 +372,7 @@
     height: 48px;
     background: #c88f69;
     border: 3px solid var(--ink);
+    z-index: 1;
   }
   .eye {
     position: absolute;
@@ -363,15 +393,6 @@
   }
   .cheek.left { left: 4px; }
   .cheek.right { right: 4px; }
-  .tear {
-    display: none;
-    position: absolute;
-    left: 10px;
-    top: 20px;
-    width: 4px;
-    height: 7px;
-    background: #8fb8c9;
-  }
   .muzzle {
     position: absolute;
     left: 15px;
@@ -474,9 +495,75 @@
     letter-spacing: .12em;
   }
 
-  body[data-mood="rested"] .cheek { opacity: 1; }
-  body[data-mood="rested"] .rest-star { display: block; animation: twinkle 1.8s steps(2, end) infinite; }
-  body[data-mood="tired"] .tear { display: block; }
+  /* ---------- bear moods ---------- */
+  /* asleep: the original sleeping bear (no data yet, or the page loading). */
+  body[data-mood="groggy"] .zzz { opacity: .35; }
+  body[data-mood="groggy"] .eye {
+    top: 13px;
+    height: 5px;
+    background: linear-gradient(180deg, #c88f69 0, #c88f69 2px, var(--ink) 2px, var(--ink) 5px);
+  }
+
+  body[data-mood="drowsy"] .zzz,
+  body[data-mood="content"] .zzz,
+  body[data-mood="bright"] .zzz { display: none; }
+
+  body[data-mood="drowsy"] .eye { top: 15px; height: 2px; }
+
+  body[data-mood="content"] .eye,
+  body[data-mood="bright"] .eye {
+    top: 12px;
+    width: 6px;
+    height: 6px;
+  }
+  body[data-mood="content"] .eye::after,
+  body[data-mood="bright"] .eye::after {
+    content: "";
+    position: absolute;
+    left: 1px;
+    top: 1px;
+    width: 2px;
+    height: 2px;
+    background: var(--cream);
+  }
+
+  body[data-mood="content"] .cheek,
+  body[data-mood="bright"] .cheek { opacity: 1; }
+
+  body[data-mood="content"] .mouth,
+  body[data-mood="bright"] .mouth {
+    left: 11px;
+    top: 12px;
+    width: 6px;
+  }
+  body[data-mood="content"] .mouth::before,
+  body[data-mood="content"] .mouth::after,
+  body[data-mood="bright"] .mouth::before,
+  body[data-mood="bright"] .mouth::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    width: 2px;
+    height: 2px;
+    background: var(--ink);
+  }
+  body[data-mood="content"] .mouth::before,
+  body[data-mood="bright"] .mouth::before { left: -2px; }
+  body[data-mood="content"] .mouth::after,
+  body[data-mood="bright"] .mouth::after { right: -2px; }
+
+  /* Sitting up: the higher-energy states show a little torso and open eyes. */
+  body[data-mood="content"] .face,
+  body[data-mood="bright"] .face { bottom: 26px; }
+  body[data-mood="content"] .torso,
+  body[data-mood="bright"] .torso { display: block; }
+
+  body[data-mood="bright"] .rest-star { display: block; animation: twinkle 1.8s steps(2, end) infinite; }
+  body[data-mood="bright"] .scene {
+    background:
+      linear-gradient(180deg, #3b3466 0%, #443a62 62%, #3a2a3f 62.2%, #34253a 100%);
+  }
+
   body[data-state="error"] .offline-tag { display: block; }
   body[data-state="error"] .scene { filter: saturate(.45) brightness(.82); }
 
@@ -588,71 +675,72 @@
     vertical-align: 1px;
   }
 
-  /* ---------- recommendation ---------- */
-  .rec {
-    --rec-accent: var(--sage);
-    margin-top: 18px;
-    padding: 16px 16px 14px;
+  /* ---------- insight cards ---------- */
+  .insights { margin-top: 18px; }
+  .insight-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 14px;
+  }
+  .insight {
+    --insight-accent: var(--sage);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding: 17px 13px 13px;
     background:
       linear-gradient(180deg, rgba(255, 255, 255, .30), transparent 46%),
       var(--cream);
-    box-shadow: 7px 7px 0 var(--shadow), inset 0 0 0 2px rgba(255, 255, 255, .32);
+    box-shadow: 5px 5px 0 var(--shadow), inset 0 0 0 2px rgba(255, 255, 255, .32);
   }
-  .rec::before {
+  .insight::before {
     content: "";
     position: absolute;
     top: 0;
     left: 0;
     right: 0;
-    height: 8px;
-    background: var(--rec-accent);
+    height: 6px;
+    background: var(--insight-accent);
     border-bottom: 2px solid var(--ink);
   }
-  .rec[data-tier="rest"] { --rec-accent: var(--rose-2); }
-  .rec[data-tier="caution"] { --rec-accent: var(--gold); }
-  .rec[data-tier="good"] { --rec-accent: var(--sage); }
-  .rec[data-tier="great"] { --rec-accent: var(--lav-2); }
-
-  .rec-head { display: flex; align-items: flex-start; gap: 12px; margin-top: 2px; }
-  .rec-mark {
-    position: relative;
-    flex: 0 0 auto;
-    width: 6px;
-    height: 6px;
-    margin: 9px 10px 9px 7px;
-    background: var(--rec-accent);
-    box-shadow:
-      6px 0 0 var(--rec-accent), -6px 0 0 var(--rec-accent),
-      0 6px 0 var(--rec-accent), 0 -6px 0 var(--rec-accent),
-      12px 12px 0 rgba(43, 28, 43, .18), -12px 12px 0 rgba(43, 28, 43, .18);
-  }
-  .rec-kicker {
+  .insight[data-tier="rest"] { --insight-accent: var(--rose-2); }
+  .insight[data-tier="caution"] { --insight-accent: var(--gold); }
+  .insight[data-tier="good"] { --insight-accent: var(--sage); }
+  .insight[data-tier="great"] { --insight-accent: var(--lav-2); }
+  .insight-wide { grid-column: 1 / -1; }
+  .insight-kicker {
     margin: 0 0 3px;
-    font-size: 8px;
+    font-size: 7.5px;
     letter-spacing: .18em;
     color: var(--muted);
     text-transform: uppercase;
   }
-  .rec-headline {
+  .insight-headline {
     margin: 0;
+    font-size: 14px;
+    line-height: 1.16;
+    letter-spacing: -.01em;
+    color: var(--ink);
+  }
+  .insight-body {
+    margin: 8px 0 0;
+    font-size: 10px;
+    line-height: 1.55;
+    color: var(--plum);
+  }
+  .insight-verdict { padding: 18px 16px 15px; }
+  .insight-verdict .insight-headline {
     font-size: clamp(1.4rem, 7vw, 1.75rem);
     line-height: 1.04;
     letter-spacing: -.025em;
-    color: var(--ink);
   }
-  .rec-body {
-    margin: 10px 0 0;
-    font-size: 10.5px;
-    line-height: 1.6;
-    color: var(--plum);
-  }
-  .rec-foot {
-    margin: 11px 0 0;
-    padding-top: 9px;
-    border-top: 2px dashed var(--cream-2);
+  .insight-verdict .insight-body { margin-top: 10px; font-size: 10.5px; }
+  .insights-foot {
+    margin: 10px 2px 0;
     font-size: 7.5px;
     letter-spacing: .13em;
-    color: var(--muted);
+    color: var(--lav);
+    text-transform: uppercase;
   }
 
   /* ---------- stat cards ---------- */
@@ -922,6 +1010,10 @@
     .bed { left: 30px; right: 10px; }
     .zzz { left: 100px; bottom: 122px; }
     .rest-star { left: 142px; bottom: 144px; }
+    .insight-grid { gap: 10px; }
+    .insight { padding: 16px 10px 12px; }
+    .insight-body { font-size: 9.5px; }
+    .insight-verdict { padding: 17px 13px 13px; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -933,7 +1025,7 @@
   }
 </style>
 </head>
-<body data-state="loading" data-mood="ok">
+<body data-state="loading" data-mood="asleep">
 <div class="page">
   <header class="top">
     <div class="brand">
@@ -969,17 +1061,19 @@
           <div class="mattress"></div>
           <div class="pillow"></div>
           <div class="bear">
-            <div class="ear left"></div>
-            <div class="ear right"></div>
-            <div class="head">
-              <div class="eye left"></div>
-              <div class="eye right"></div>
-              <div class="cheek left"></div>
-              <div class="cheek right"></div>
-              <div class="tear"></div>
-              <div class="muzzle">
-                <div class="nose"></div>
-                <div class="mouth"></div>
+            <div class="torso"></div>
+            <div class="face">
+              <div class="ear left"></div>
+              <div class="ear right"></div>
+              <div class="head">
+                <div class="eye left"></div>
+                <div class="eye right"></div>
+                <div class="cheek left"></div>
+                <div class="cheek right"></div>
+                <div class="muzzle">
+                  <div class="nose"></div>
+                  <div class="mouth"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -1020,16 +1114,9 @@
       </div>
     </section>
 
-    <section class="rec card" id="rec-card" data-tier="good" aria-live="polite" hidden>
-      <div class="rec-head">
-        <span class="rec-mark" aria-hidden="true"></span>
-        <div>
-          <p class="rec-kicker">Coach says</p>
-          <h2 class="rec-headline" id="rec-headline">Reading today’s data…</h2>
-        </div>
-      </div>
-      <p class="rec-body" id="rec-body">Checking sleep, energy, HRV, and recent workouts.</p>
-      <p class="rec-foot" id="rec-foot">Today + recent baseline</p>
+    <section class="insights" id="insights" aria-label="Today’s insights" aria-live="polite" hidden>
+      <div class="insight-grid" id="insight-grid"></div>
+      <p class="insights-foot" id="insights-foot">Today + your recent baseline</p>
     </section>
 
     <section class="notice card" id="error-panel" role="alert" hidden>
@@ -1116,7 +1203,8 @@
   const scoreBadge = $("sleep-score-badge");
   const stageBar = $("stage-bar");
   const stageLegend = $("stage-legend");
-  const recCard = $("rec-card");
+  const insightsEl = $("insights");
+  const insightGrid = $("insight-grid");
 
   const numberFormat = new Intl.NumberFormat("en-US");
   const dateFormat = new Intl.DateTimeFormat("en-GB", {
@@ -1150,30 +1238,104 @@
     return Math.max(0, Math.min(100, (value / maximum) * 100));
   }
 
-  function moodFor(sleep) {
-    if (!sleep || sleep.score == null) return "ok";
-    if (sleep.score >= 80) return "rested";
-    if (sleep.score < 60) return "tired";
-    return "ok";
+  const KIND_LABELS = {
+    sleep: "SLEEP",
+    energy: "ENERGY",
+    recovery: "RECOVERY",
+    workout: "TRAINING",
+    verdict: "TODAY’S READ",
+  };
+  const TIERS = ["rest", "caution", "good", "great"];
+
+  function batteryCharge(battery) {
+    if (!battery) return null;
+    if (battery.latest != null) return battery.latest;
+    if (battery.max != null) return battery.max;
+    return null;
   }
 
-  function moodForRecommendation(recommendation, sleep) {
-    if (!recommendation) return moodFor(sleep);
-    if (recommendation.tier === "rest") return "tired";
-    if (recommendation.tier === "great") return "rested";
-    return "ok";
+  function moodFor(sleep, battery) {
+    const charge = batteryCharge(battery);
+    if (!sleep || sleep.score == null) {
+      if (charge != null && charge >= 76) return "bright";
+      return "asleep";
+    }
+    if (sleep.score >= 90) return "bright";
+    if (sleep.score >= 80) return "content";
+    if (sleep.score >= 60) return charge != null && charge >= 76 ? "content" : "drowsy";
+    return "groggy";
+  }
+
+  function moodForRecommendation(recommendation, sleep, battery) {
+    if (!sleep || sleep.score == null) {
+      const tier = recommendation && recommendation.tier;
+      if (tier === "great") return "bright";
+      if (tier === "rest") return "groggy";
+      if (tier === "good") {
+        // Body Battery can still lift a good day into the fully awake pose.
+        return moodFor(sleep, battery) === "bright" ? "bright" : "content";
+      }
+    }
+    return moodFor(sleep, battery);
+  }
+
+  function insightCard(insight, wide) {
+    const card = document.createElement("article");
+    card.className = "insight card";
+    if (wide) card.classList.add("insight-wide");
+    if (insight.kind === "verdict") card.classList.add("insight-verdict");
+    card.dataset.tier = TIERS.includes(insight.tier) ? insight.tier : "caution";
+    if (insight.kind) card.dataset.kind = insight.kind;
+
+    const kicker = document.createElement("p");
+    kicker.className = "insight-kicker";
+    kicker.textContent = KIND_LABELS[insight.kind] || String(insight.kind || "note").toUpperCase();
+
+    const headline = document.createElement("h2");
+    headline.className = "insight-headline";
+    headline.textContent = insight.headline || "";
+
+    const bodyText = document.createElement("p");
+    bodyText.className = "insight-body";
+    bodyText.textContent = insight.body || "";
+
+    card.append(kicker, headline, bodyText);
+    return card;
   }
 
   function renderRecommendation(recommendation) {
-    if (!recommendation || !recommendation.headline || !recommendation.body) {
-      recCard.hidden = true;
+    insightGrid.replaceChildren();
+    if (!recommendation || !recommendation.headline) {
+      insightsEl.hidden = true;
       return;
     }
 
-    const tiers = ["rest", "caution", "good", "great"];
-    recCard.dataset.tier = tiers.includes(recommendation.tier) ? recommendation.tier : "caution";
-    setText("rec-headline", recommendation.headline);
-    setText("rec-body", recommendation.body);
+    const insights = Array.isArray(recommendation.insights)
+      ? recommendation.insights.slice()
+      : [];
+
+    let verdict = insights.find((insight) => insight.kind === "verdict");
+    if (!verdict) {
+      verdict = {
+        kind: "verdict",
+        headline: recommendation.headline,
+        body: recommendation.body,
+        tier: recommendation.tier,
+      };
+    }
+
+    insightGrid.appendChild(insightCard(verdict, true));
+    const details = insights.filter((insight) => insight !== verdict);
+    // Keep an odd row of small cards from leaving a lonely half-width gap:
+    // the last small card stretches across the row instead.
+    const narrow = details.map((insight) => insight.kind !== "workout");
+    const lastNarrow = narrow.filter(Boolean).length % 2 === 1
+      ? narrow.lastIndexOf(true)
+      : -1;
+    details.forEach((insight, index) => {
+      insightGrid.appendChild(insightCard(insight, insight.kind === "workout" || index === lastNarrow));
+    });
+
     let foot = recommendation.hasBaseline
       ? "Today + your recent baseline"
       : "Today only · baseline still building";
@@ -1182,8 +1344,8 @@
         ? " · no recent workout"
         : " · workout vs your history";
     }
-    setText("rec-foot", foot);
-    recCard.hidden = false;
+    setText("insights-foot", foot);
+    insightsEl.hidden = false;
   }
 
   function coachLine(sleep) {
@@ -1374,13 +1536,14 @@
     }
     $("battery-meter").style.width = "0%";
     $("steps-meter").style.width = "0%";
-    recCard.hidden = true;
+    insightsEl.hidden = true;
+    insightGrid.replaceChildren();
     renderWarnings([]);
   }
 
   function render(stats, recommendation) {
     body.dataset.state = "ready";
-    body.dataset.mood = moodForRecommendation(recommendation, stats.sleep);
+    body.dataset.mood = moodForRecommendation(recommendation, stats.sleep, stats.bodyBattery);
 
     const label = stats.dateLabel
       ? stats.dateLabel
@@ -1405,7 +1568,7 @@
 
   function showError(error) {
     body.dataset.state = "error";
-    body.dataset.mood = "offline";
+    body.dataset.mood = "asleep";
     resetCards();
 
     setText("day", dateFormat.format(new Date()).toUpperCase());
